@@ -48,7 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           xcodegen generate --spec project-wireguard.yml
-          xcodebuild -project SkydiveWireGuard.xcodeproj -scheme CellUseDemo -resolvePackageDependencies
+          xcodebuild -project SkydiveWireGuard.xcodeproj -scheme CellUseDemo -derivedDataPath .build/DerivedData -clonedSourcePackagesDirPath "$PWD/.build/SourcePackages" -resolvePackageDependencies
           python3 - <<'PY'
           import json, pathlib
           expected = {
@@ -69,15 +69,21 @@ jobs:
               "webrtc": "bd2581ba9b7303ce058fc29bf8b387736991a930",
               "xctest-dynamic-overlay": "8f6abcf4c8950e2679d5b2fee4ca284fd7c34886",
           }
-          lock = pathlib.Path('SkydiveWireGuard.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved')
-          resolved = {p['identity'].lower(): p['state']['revision'] for p in json.loads(lock.read_text())['pins']}
+          import subprocess
+          folders = pathlib.Path('.build/SourcePackages/checkouts')
+          resolved = {}
+          for folder in folders.iterdir():
+              if folder.is_dir() and not folder.name.startswith('.'):
+                  commit = subprocess.check_output(['git', '-C', str(folder), 'rev-parse', 'HEAD'], text=True).strip()
+                  resolved[folder.name.lower().removesuffix('.git')] = commit
+                  print(folder.name, commit)
           if resolved != expected:
               raise SystemExit(f"Review changed Swift packages before allowing macros: {resolved}")
           print("Checked all 16 Swift package revisions")
           PY
           # Match upstream macro handling only after checking every resolved dependency.
           xcodebuild -project SkydiveWireGuard.xcodeproj -scheme CellUseDemo \
-            -disableAutomaticPackageResolution -skipMacroValidation \
+            -clonedSourcePackagesDirPath "$PWD/.build/SourcePackages" -skipPackageUpdates -skipMacroValidation \
             -configuration Debug -destination 'generic/platform=iOS' \
             -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=NO build
           python3 Scripts/package-unsigned.py
