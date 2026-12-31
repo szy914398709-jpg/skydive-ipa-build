@@ -1,0 +1,95 @@
+name: Skydive WireGuard IPA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: skydive-manual
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      SOURCE_COMMIT: 828538cc26dc9d38d69504de7e7542cc32010d8f
+      RUSTUP_TOOLCHAIN: "1.95.0"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - name: Checkout pinned public source from JuanQuenga/skydive-ios PR 19
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: cheikhbayeba7/skydive-ios
+          ref: 828538cc26dc9d38d69504de7e7542cc32010d8f
+          persist-credentials: false
+      - name: Check source and tools
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test ! -e Config/Local.xcconfig
+          xcodebuild -version | tee "$RUNNER_TEMP/xcode-version"
+          grep -E '^Xcode 27(\.|$)' "$RUNNER_TEMP/xcode-version"
+          brew install xcodegen ripgrep
+          if ! command -v rustup >/dev/null; then
+            brew install rustup
+            export PATH="$(brew --prefix rustup)/bin:$PATH"
+            echo "$(brew --prefix rustup)/bin" >> "$GITHUB_PATH"
+          fi
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-apple-ios aarch64-apple-ios-sim
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Prepare pinned DeviceHub and Rust bridge
+        run: |
+          set -euo pipefail
+          python3 Scripts/test-bootstrap.py
+          python3 Scripts/bootstrap.py
+          bash Scripts/build-glide-pairing.sh
+      - name: Build for a physical iPhone without signing
+        run: |
+          set -euo pipefail
+          xcodegen generate --spec project-wireguard.yml
+          xcodebuild -project SkydiveWireGuard.xcodeproj -scheme CellUseDemo -resolvePackageDependencies
+          xcodebuild -project SkydiveWireGuard.xcodeproj -scheme CellUseDemo \
+            -configuration Debug -destination 'generic/platform=iOS' \
+            -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=NO build
+          python3 Scripts/package-unsigned.py
+      - name: Check app and extension inventory
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp .build/cell-use-demo-unsigned.ipa dist/Skydive-PR19-unsigned.ipa
+          python3 - <<'PY'
+          import zipfile, plistlib
+          with zipfile.ZipFile('dist/Skydive-PR19-unsigned.ipa') as z:
+              assert z.testzip() is None
+              files = z.namelist()
+              root = 'Payload/CellUseDemo.app/'
+              widget = root + 'PlugIns/SkydiveActivity.appex/'
+              assert root + 'CellUseDemo' in files and widget + 'SkydiveActivity' in files
+              assert not any('GlideTunnel' in f or f.endswith('.mobileprovision') for f in files)
+              assert all(f.startswith(widget) for f in files if '.appex/' in f)
+              assert plistlib.loads(z.read(widget + 'Info.plist'))['NSExtension']['NSExtensionPointIdentifier'] == 'com.apple.widgetkit-extension'
+              app = plistlib.loads(z.read(root + 'Info.plist'))
+              assert app['MinimumOSVersion'].split('.')[0] == '27'
+              print('Checked', app['CFBundleIdentifier'], app['CFBundleShortVersionString'], app['CFBundleVersion'])
+          PY
+          cd dist
+          shasum -a 256 Skydive-PR19-unsigned.ipa | tee SHA256SUMS.txt
+          echo "$SOURCE_COMMIT" > SOURCE.txt
+      - name: Run Swift and WireGuard interoperability tests
+        run: |
+          set -euo pipefail
+          swift test
+          swift test --package-path Runtime
+          bash Scripts/test-wireguard.sh
+      - name: Upload only verified unsigned IPA and metadata
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Skydive-PR19
+          path: |
+            dist/Skydive-PR19-unsigned.ipa
+            dist/SHA256SUMS.txt
+            dist/SOURCE.txt
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
