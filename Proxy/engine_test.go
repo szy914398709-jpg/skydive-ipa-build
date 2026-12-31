@@ -12,6 +12,16 @@ const testLink = "vless://12345678-abcd-4000-8000-123456789abc@node.example.org:
 func TestImport(t *testing.T) {
 	expected := share(testLink)
 	expected.validate()
+	older := "vless://" + base64.StdEncoding.EncodeToString([]byte("auto:"+expected.ID+"@node.example.org:443")) + "?remark=Test&tls=1&xtls=2&peer=example.org"
+	if r, e := parse(base64.StdEncoding.EncodeToString([]byte(older))); e != nil || len(r.Nodes) != 1 || r.Nodes[0] != expected {
+		t.Fatal("legacy subscription")
+	}
+	if _, e := parse(strings.Replace(testLink, "#", "&fp=unsafe#", 1)); e == nil {
+		t.Fatal("unsafe fingerprint")
+	}
+	if _, e := parse(strings.Replace(testLink, "#", "&alpn=h2%2Chttp%2F1.1#", 1)); e != nil {
+		t.Fatal("ALPN")
+	}
 	for _, s := range []string{testLink, base64.RawURLEncoding.EncodeToString([]byte(testLink)), base64.StdEncoding.EncodeToString([]byte(testLink + "\nss://ignore")), "proxies:\n  - {name: Test, type: vless, server: node.example.org, port: 443, uuid: 12345678-abcd-4000-8000-123456789abc, tls: true, flow: xtls-rprx-vision, servername: example.org}"} {
 		r, e := parse(s)
 		if e != nil || len(r.Nodes) != 1 || r.Nodes[0] != expected {

@@ -3,7 +3,7 @@ import Security
 import SwiftUI
 
 fileprivate struct ProxyNode: Codable, Sendable {
-    let Name, Host, ID, SNI, Security, Flow, FP, Key, SID: String
+    let Name, Host, ID, SNI, Security, Flow, FP, Key, SID, ALPN: String
     let Port: Int
 }
 private struct Selection: Codable, Sendable {
@@ -88,9 +88,10 @@ enum SkydiveProxy {
         let bytes = try call(Command(op:"turn",node:node))
         return try JSONDecoder().decode(Media.self,from:bytes)
     }
+    private static let direct = URLSession(configuration:.ephemeral)
     static func data(for request: URLRequest) async throws -> (Data,URLResponse) {
         guard let node = try Selection.read().active else {
-            return try await URLSession(configuration:.ephemeral).data(for:request)
+            return try await direct.data(for:request)
         }
         return try await send(request,node)
     }
@@ -196,6 +197,8 @@ struct ProxySettings: View {
             } footer: { Text("凭据仅存本机钥匙串。不会读取小火箭的数据，也不会自动更新订阅。") }
         }
         .navigationTitle("应用内代理")
+        .interactiveDismissDisabled(working)
+        .navigationBarBackButtonHidden(working)
         .disabled(working)
         .onAppear {
             do { selection = try Selection.read(); loaded = true }

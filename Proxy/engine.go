@@ -87,6 +87,10 @@ func getEngine(n node) (*engine, error) {
 	if err != nil {
 		return nil, invalid
 	}
+	state.active = &engine{x, n, client(proxyTransport(x))}
+	return state.active, nil
+}
+func proxyTransport(x *core.Instance) *http.Transport {
 	t := transport()
 	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		h, p, err := net.SplitHostPort(addr)
@@ -95,8 +99,7 @@ func getEngine(n node) (*engine, error) {
 		}
 		return core.Dial(ctx, x, xnet.TCPDestination(xnet.ParseAddress(h), 443))
 	}
-	state.active = &engine{x, n, client(t)}
-	return state.active, nil
+	return t
 }
 func readBody(res *http.Response) ([]byte, error) {
 	defer res.Body.Close()

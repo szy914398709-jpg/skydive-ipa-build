@@ -22,6 +22,7 @@ var dnsName = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$")
 
 type node struct {
 	Name, Host, ID, SNI, Security, Flow, FP, Key, SID string
+	ALPN                                              string
 	Port                                              int
 }
 type result struct {
@@ -48,6 +49,19 @@ func (n *node) validate() bool {
 	if n.FP == "" {
 		n.FP = "chrome"
 	}
+	if strings.EqualFold(n.FP, "unsafe") {
+		return false
+	}
+	if n.ALPN != "" {
+		if n.Security != "tls" || len(n.ALPN) > 32 {
+			return false
+		}
+		for _, v := range strings.Split(n.ALPN, ",") {
+			if v != "h2" && v != "http/1.1" {
+				return false
+			}
+		}
+	}
 	if !validHost(n.Host) || !validHost(n.SNI) || n.Port < 1 || n.Port > 65535 || !uuid.MatchString(n.ID) || len(n.Name) > 256 || len(n.FP) > 24 {
 		return false
 	}
@@ -67,6 +81,22 @@ func (n *node) validate() bool {
 	return e == nil && len(key) == 32 && err == nil
 }
 func share(line string) node {
+	if len(line) > 8192 || !strings.HasPrefix(line, "vless://") {
+		return node{}
+	}
+	// Older Shadowrocket feeds encode each endpoint as well as the feed.
+	raw, tail, _ := strings.Cut(strings.TrimPrefix(line, "vless://"), "?")
+	if !strings.Contains(raw, "@") {
+		value := decode(raw)
+		if !strings.HasPrefix(value, "auto:") {
+			return node{}
+		}
+		value = strings.TrimPrefix(value, "auto:")
+		if strings.ContainsAny(value, "?#") {
+			return node{}
+		}
+		line = "vless://" + value + "?" + tail
+	}
 	u, e := url.Parse(line)
 	if e != nil || u.Scheme != "vless" || u.User == nil || u.Path != "" && u.Path != "/" {
 		return node{}
@@ -88,7 +118,7 @@ func share(line string) node {
 			if v != "" && v != "tcp" && v != "raw" {
 				return node{}
 			}
-		case "headerType", "encryption":
+		case "headerType", "encryption", "obfs":
 			if v != "" && v != "none" {
 				return node{}
 			}
@@ -96,7 +126,23 @@ func share(line string) node {
 			if v != "" && v != "0" && v != "false" {
 				return node{}
 			}
-		case "sni", "security", "flow", "fp", "pbk", "sid", "remarks":
+		case "spx", "path":
+			if v != "" && v != "/" {
+				return node{}
+			}
+		case "tls":
+			if v != "1" && v != "true" {
+				return node{}
+			}
+		case "xtls":
+			if v != "2" && v != "0" {
+				return node{}
+			}
+		case "packetEncoding", "packet-encoding":
+			if v != "" && v != "xudp" {
+				return node{}
+			}
+		case "sni", "security", "flow", "fp", "pbk", "sid", "remarks", "remark", "peer", "alpn", "public-key", "short-id":
 		default:
 			if v != "" {
 				return node{}
@@ -104,7 +150,26 @@ func share(line string) node {
 		}
 	}
 	port, _ := strconv.Atoi(u.Port())
-	return node{Name: u.Fragment, Host: u.Hostname(), Port: port, ID: u.User.Username(), Security: q.Get("security"), Flow: q.Get("flow"), SNI: q.Get("sni"), FP: q.Get("fp"), Key: q.Get("pbk"), SID: q.Get("sid")}
+	first := func(parts ...string) string {
+		for _, v := range parts {
+			if v != "" {
+				return v
+			}
+		}
+		return ""
+	}
+	key := first(q.Get("pbk"), q.Get("public-key"))
+	mode, flow := q.Get("security"), q.Get("flow")
+	if mode == "" && q.Get("tls") != "" {
+		mode = "tls"
+		if key != "" {
+			mode = "reality"
+		}
+	}
+	if q.Get("xtls") == "2" {
+		flow = "xtls-rprx-vision"
+	}
+	return node{Name: first(u.Fragment, q.Get("remark"), q.Get("remarks")), Host: u.Hostname(), Port: port, ID: u.User.Username(), Security: mode, Flow: flow, SNI: first(q.Get("sni"), q.Get("peer")), FP: q.Get("fp"), Key: key, SID: first(q.Get("sid"), q.Get("short-id")), ALPN: q.Get("alpn")}
 }
 func decode(s string) string {
 	s = strings.TrimRight(strings.Join(strings.Fields(s), ""), "=")
@@ -136,6 +201,7 @@ func parse(s string) (result, error) {
 	if strings.Contains(s, "proxies:") || strings.HasPrefix(s, "{") {
 		var y struct {
 			Proxies []struct {
+				ALPN                                                                 []string
 				Name, Type, Server, UUID, Servername, SNI, Flow, Network, Encryption string
 				Port                                                                 int
 				TLS                                                                  bool
@@ -162,7 +228,7 @@ func parse(s string) (result, error) {
 			if p.Reality.Key != "" {
 				mode = "reality"
 			}
-			add(node{p.Name, p.Server, p.UUID, p.Servername, mode, p.Flow, p.FP, p.Reality.Key, p.Reality.SID, p.Port})
+			add(node{p.Name, p.Server, p.UUID, p.Servername, mode, p.Flow, p.FP, p.Reality.Key, p.Reality.SID, strings.Join(p.ALPN, ","), p.Port})
 		}
 	} else {
 		for _, l := range strings.Split(s, "\n") {
@@ -185,6 +251,9 @@ func config(n node) ([]byte, error) {
 		return nil, invalid
 	}
 	security := obj{"serverName": n.SNI, "fingerprint": n.FP}
+	if n.ALPN != "" {
+		security["alpn"] = strings.Split(n.ALPN, ",")
+	}
 	if n.Security == "reality" {
 		security["password"] = n.Key
 		security["shortId"] = n.SID

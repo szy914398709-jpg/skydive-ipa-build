@@ -1,0 +1,20 @@
+# Skydive iOS · optional in-app proxy
+
+This public overlay applies to [PR 19](https://github.com/JuanQuenga/skydive-ios/pull/19) at `828538cc26dc9d38d69504de7e7542cc32010d8f`. It keeps the external WireGuard path for local phone control. The added client is optional and off by default. This unofficial build is for testing on your own iPhone.
+
+## Build and check
+
+Run the manual workflow on main. Inputs are pinned public dependencies. No subscription, credentials, device ID or signing files belong in CI or issues. Keep the branch and workflow revisions in SOURCE.txt with the artifact. Sign locally.
+
+The workflow checks out the PR, applies apply.py once, builds the arm64 Go archive, and builds the app with the original target IDs. The Swift and WireGuard tests run before upload. From Proxy, run `go test -mod=readonly ./...` with Go 1.27.5 to test the parser, engine startup, and an isolated TLS + UDP fixture. No external account is needed. See go.mod and go.sum for dependency versions and hashes. The build includes third-party license notices. Unmodified [Xray-core source, MPL-2.0](https://github.com/XTLS/Xray-core/tree/b1ed35bdafa1625a8764fe8df95009fc66df0841).
+
+## Setup
+
+1. Sign in with the system browser on a working network before enabling the app proxy.
+2. In Settings → 应用内代理 · Proxy paste a trusted HTTPS subscription URL or one VLESS link. Standard and legacy VLESS feeds, base64 and compatible Clash YAML are supported. The importer accepts up to 2 MiB and 256 nodes. It accepts TCP with TLS or REALITY, including Vision. It rejects insecure certificates, unsupported transports and redirects. Reimport to update. A successful import replaces saved nodes and disables proxying until enabled.
+3. Select a node with UDP support and enable the in-app proxy. Switch the system VPN to the existing Skydive WireGuard tunnel. Test the node and phone control separately. Keep WireGuard running.
+4. Test a short live session with non-sensitive content. Stop the session afterward. System browser traffic and subscription downloads use the current system network. The proxy only covers Skydive's OpenAI requests and experimental WebRTC relay. Other apps do not inherit the proxy.
+
+## Privacy and limitations
+
+Saved nodes are stored in a device-only Keychain item. Delete them from the proxy screen before uninstalling. The subscription URL is not retained. The app does not read other apps' storage or execute subscription rules. The provider can observe connection metadata. The local TURN listener uses fresh credentials per call, binds to loopback and directs media via Xray. ICE is relay-only in proxy mode. The synthetic relay candidate assumes an ICE peer that replies to connectivity checks. Live compatibility depends on the device, network, provider, UDP support and service response. Local tests cannot establish service or account compatibility.
