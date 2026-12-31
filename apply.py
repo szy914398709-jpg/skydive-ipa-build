@@ -43,3 +43,6 @@ edit(Path("Config/Info.plist"),"<key>CFBundleVersion</key><string>76</string>","
 for p in Path("Config").glob("*.plist"):
     if p.name != "Info.plist" and "<key>CFBundleVersion</key><string>76</string>" in p.read_text():
         edit(p,"<key>CFBundleVersion</key><string>76</string>","<key>CFBundleVersion</key><string>78</string>")
+
+from localize import install
+install(here,app,edit)
