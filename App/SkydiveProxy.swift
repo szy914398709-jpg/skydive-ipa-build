@@ -42,7 +42,7 @@ private struct Selection: Codable, Sendable {
                 status = SecItemAdd(Self.key.merging(fields){ _,v in v } as CFDictionary,nil)
             }
         }
-        guard status == errSecSuccess else { throw GlideError("代理配置未保存，请先解锁手机。") }
+        guard status == errSecSuccess else { throw GlideError("钥匙串写入失败（\(status)）。请先解锁手机或仅导入单个节点。") }
     }
     var active: ProxyNode? { enabled ? nodes[index] : nil }
 }
@@ -52,6 +52,7 @@ enum SkydiveProxy {
         let op: String
         var node: ProxyNode? = nil
         var text: String? = nil
+        var format: String? = nil
         var url: String? = nil
         var method: String? = nil
         var headers: [String:String]? = nil
@@ -60,7 +61,7 @@ enum SkydiveProxy {
         var token: String? = nil
     }
     private struct Reply: Decodable { let status: Int; let body: Data }
-    private struct Batch: Decodable { let Nodes: [ProxyNode]; let Skipped: Int }
+    private struct Batch: Decodable { let Nodes: [ProxyNode]?; let Skipped: Int?; let Issue: String? }
     struct Media: Decodable, Sendable {
         let port: Int
         let user, password: String
@@ -77,11 +78,15 @@ enum SkydiveProxy {
         }
     }
     fileprivate static func reset() { _ = try? call(Command(op:"reset")) }
-    fileprivate static func load(_ text: String) async throws -> ([ProxyNode],Int) {
+    fileprivate static func load(_ text: String, format: String) async throws -> ([ProxyNode],Int) {
         guard text.utf8.count <= 2_097_152 else { throw GlideError("订阅超过 2 MB。") }
-        let raw = try await Task.detached { try call(Command(op:"import",text:text)) }.value
-        let batch = try JSONDecoder().decode(Batch.self,from:raw)
-        return (batch.Nodes,batch.Skipped)
+        guard let raw = try? await Task.detached(operation: { try call(Command(op:"import",text:text,format:format)) }).value,
+              let batch = try? JSONDecoder().decode(Batch.self,from:raw) else {
+            throw GlideError("导入组件无法解码结果，请尝试单个节点。")
+        }
+        if let issue = batch.Issue { throw GlideError(issue) }
+        guard let nodes = batch.Nodes, !nodes.isEmpty else { throw GlideError("没有可导入的节点。") }
+        return (nodes,batch.Skipped ?? 0)
     }
     static func startMedia() throws -> Media? {
         guard let node = try Selection.read().active else { return nil }
@@ -118,6 +123,7 @@ enum SkydiveProxy {
 struct ProxySettings: View {
     @State private var selection = Selection()
     @State private var text = ""
+    @State private var format = "rocket"
     @State private var message = ""
     @State private var working = false
     @State private var deleting = false
@@ -139,24 +145,31 @@ struct ProxySettings: View {
         Task {
             defer { working = false }
             do {
-                let (nodes,skipped) = try await SkydiveProxy.load(input)
+                let (nodes,skipped) = try await SkydiveProxy.load(input,format:format)
                 let next = Selection(nodes:nodes)
                 try next.save()
                 selection = next
                 SkydiveProxy.reset()
                 message = "已保存 \(nodes.count) 个节点，跳过 \(skipped) 项。请选节点、测试并开启。"
-            } catch { message = "未导入，原配置保留。请检查订阅、网络或格式。可改粘贴单条 vless:// 链接。" }
+            } catch let error as GlideError { message = error.message + " 原配置已保留。" }
+              catch { message = "本机保存失败，原配置已保留。" }
         }
     }
     var body: some View {
         Form {
             Section {
-                SecureField("HTTPS 订阅或 vless:// 链接",text:$text)
+                Picker("订阅格式",selection:$format) {
+                    Text("小火箭兼容").tag("rocket")
+                    Text("Clash Meta").tag("clash")
+                    Text("V2Ray").tag("v2ray")
+                    Text("通用").tag("standard")
+                }
+                SecureField("HTTPS 订阅、一键链接或 vless://",text:$text)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()
                 Button(selection.nodes.isEmpty ? "导入节点" : "重新导入并替换节点") { loadNodes() }
                     .disabled(text.isEmpty || !loaded)
             } header: { Text("导入小火箭订阅") }
-              footer: { Text("支持 VLESS TCP + TLS / REALITY，含 Vision。导入使用当前系统网络，不保存订阅网址。成功后替换本机节点并关闭应用内代理。仅使用可信来源。") }
+              footer: { Text("导入时先打开小火箭。格式只影响订阅下载，失败可换格式后重新粘贴。支持 VLESS TCP + TLS / REALITY，含 Vision。仅使用可信地址。始终校验 TLS 证书，不沿用跳过验证选项。成功后替换本机节点并关闭应用内代理，不保存订阅网址。") }
             if !selection.nodes.isEmpty {
                 Section {
                     Picker("节点",selection:Binding(get:{selection.index},set:{ value in

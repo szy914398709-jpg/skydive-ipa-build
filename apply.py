@@ -39,7 +39,7 @@ edit(live,"        let answer = try await account.answer(",'''        if mediaPr
         let answer = try await account.answer(''')
 edit(Path("project-wireguard.yml"),'        CODE_SIGN_ENTITLEMENTS: ""','''        CODE_SIGN_ENTITLEMENTS: ""
         OTHER_LDFLAGS: "$(inherited) $(SRCROOT)/.build/libSkydiveProxy.a -framework CoreFoundation -framework Security -framework SystemConfiguration -lresolv -lz"''')
-edit(Path("Config/Info.plist"),"<key>CFBundleVersion</key><string>76</string>","<key>CFBundleVersion</key><string>77</string>")
+edit(Path("Config/Info.plist"),"<key>CFBundleVersion</key><string>76</string>","<key>CFBundleVersion</key><string>78</string>")
 for p in Path("Config").glob("*.plist"):
     if p.name != "Info.plist" and "<key>CFBundleVersion</key><string>76</string>" in p.read_text():
-        edit(p,"<key>CFBundleVersion</key><string>76</string>","<key>CFBundleVersion</key><string>77</string>")
+        edit(p,"<key>CFBundleVersion</key><string>76</string>","<key>CFBundleVersion</key><string>78</string>")

@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strings"
 	"sync"
 	"time"
 
@@ -22,11 +21,11 @@ import (
 )
 
 type input struct {
-	Op, Text, Method, URL, Token string
-	Node                         node
-	Body                         []byte
-	Headers                      map[string]string
-	Timeout                      int
+	Op, Text, Method, URL, Token, Format string
+	Node                                 node
+	Body                                 []byte
+	Headers                              map[string]string
+	Timeout                              int
 }
 type engine struct {
 	*core.Instance
@@ -109,54 +108,6 @@ func readBody(res *http.Response) ([]byte, error) {
 	}
 	return b, nil
 }
-func subscription(text string) (result, error) {
-	text = strings.TrimSpace(text)
-	if strings.HasPrefix(text, "https://") && !strings.ContainsAny(text, "\r\n") {
-		u, err := url.Parse(text)
-		if err != nil || u.User != nil || !validHost(u.Hostname()) || len(text) > 8192 {
-			return result{}, invalid
-		}
-		t := transport()
-		defer t.CloseIdleConnections()
-		t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, port, e := net.SplitHostPort(addr)
-			if e != nil {
-				return nil, invalid
-			}
-			ips, e := net.DefaultResolver.LookupIPAddr(ctx, host)
-			if e != nil {
-				return nil, invalid
-			}
-			for _, ip := range ips {
-				if !publicIP(ip.IP) {
-					continue
-				}
-				c, e := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(ip.IP.String(), port))
-				if e == nil {
-					return c, nil
-				}
-			}
-			return nil, invalid
-		}
-		c := client(t)
-		c.Timeout = 20 * time.Second
-		req, err := http.NewRequest("GET", text, nil)
-		if err != nil {
-			return result{}, invalid
-		}
-		req.Header.Set("User-Agent", "Skydive/1.0 (VLESS subscription)")
-		res, err := c.Do(req)
-		if err != nil {
-			return result{}, invalid
-		}
-		b, err := readBody(res)
-		if err != nil || res.StatusCode != 200 {
-			return result{}, invalid
-		}
-		text = string(b)
-	}
-	return parse(text)
-}
 func fetch(c *http.Client, i input) (obj, error) {
 	u, e := url.Parse(i.URL)
 	if e != nil || u.Scheme != "https" || u.User != nil || !targetOK(u.Host) || i.Method != "GET" && i.Method != "POST" {
@@ -235,7 +186,7 @@ func startMedia(x *core.Instance) (obj, error) {
 }
 func execute(i input) (any, error) {
 	if i.Op == "import" {
-		return subscription(i.Text)
+		return subscription(i.Text, i.Format)
 	}
 	state.Lock()
 	switch i.Op {
@@ -277,7 +228,9 @@ func handle(raw []byte) (response string) {
 		return ""
 	}
 	v, e := execute(i)
-	if e != nil {
+	if e != nil && i.Op == "import" {
+		v = obj{"Issue": safeIssue(e)}
+	} else if e != nil {
 		return ""
 	}
 	b, e := json.Marshal(v)

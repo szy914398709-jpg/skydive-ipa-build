@@ -101,10 +101,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          cp .build/cell-use-demo-unsigned.ipa dist/Skydive-Proxy77-unsigned.ipa
+          cp .build/cell-use-demo-unsigned.ipa dist/Skydive-Proxy78-unsigned.ipa
           python3 - <<'PY'
           import zipfile, plistlib
-          with zipfile.ZipFile('dist/Skydive-Proxy77-unsigned.ipa') as z:
+          with zipfile.ZipFile('dist/Skydive-Proxy78-unsigned.ipa') as z:
               assert z.testzip() is None
               files = z.namelist()
               root = 'Payload/CellUseDemo.app/'
@@ -115,11 +115,11 @@ jobs:
               assert plistlib.loads(z.read(widget + 'Info.plist'))['NSExtension']['NSExtensionPointIdentifier'] == 'com.apple.widgetkit-extension'
               app = plistlib.loads(z.read(root + 'Info.plist'))
               assert app['MinimumOSVersion'].split('.')[0] == '27'
-              assert app['CFBundleVersion'] == '77'
+              assert app['CFBundleVersion'] == '78'
               print('Checked', app['CFBundleIdentifier'], app['CFBundleShortVersionString'], app['CFBundleVersion'])
           PY
           cd dist
-          shasum -a 256 Skydive-Proxy77-unsigned.ipa | tee SHA256SUMS.txt
+          shasum -a 256 Skydive-Proxy78-unsigned.ipa | tee SHA256SUMS.txt
           printf "%s\n%s\n" "$SOURCE_COMMIT" "$GITHUB_SHA" > SOURCE.txt
       - name: Run Swift and WireGuard interoperability tests
         run: |
@@ -130,9 +130,9 @@ jobs:
       - name: Upload only verified unsigned IPA and metadata
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Skydive-Proxy77
+          name: Skydive-Proxy78
           path: |
-            dist/Skydive-Proxy77-unsigned.ipa
+            dist/Skydive-Proxy78-unsigned.ipa
             dist/SHA256SUMS.txt
             dist/SOURCE.txt
           if-no-files-found: error
