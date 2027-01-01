@@ -1,5 +1,11 @@
 # Skydive iOS · optional in-app proxy
 
+## Build 81
+
+Choose 设置 → 应用内代理 → 车载模式 → 跟随 CarPlay with a configured proxy. While parked, create two personal automations in Shortcuts with Run Immediately. Use the CarPlay Connects trigger for Skydive → CarPlay 已连接 and the Disconnects trigger for Skydive → CarPlay 已断开. Do not add Start Session. Connect once after setup to seed the state.
+
+Only a Boolean event flag is stored, with no vehicle or Wi-Fi identifier. The two background actions have no launch, sharing or VPN control. Follow mode requests cellular for the next proxied connection after a connect event and restores system routing after a disconnect event. Existing sessions keep their route. If an automation was missed, run the matching action or choose 系统选路. An explicit cellular setting from 80 migrates to 始终使用蜂窝 until changed.
+
 ## Build 80
 
 - Settings → 应用内代理 → 车载模式 is opt-in, requires an enabled node, and can use mobile data. A cellular-only NWPathMonitor supplies the interface for the Xray outbound socket. If cellular is unavailable, disable this mode or allow cellular data. The system resolver, subscription imports, browser sign-in and unrelated apps remain on system routes. No VPN profile is edited.

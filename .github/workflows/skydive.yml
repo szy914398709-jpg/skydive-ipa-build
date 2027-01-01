@@ -51,6 +51,8 @@ jobs:
           "$RUNNER_TEMP/ShortcutTests"
           swiftc -swift-version 6 Examples/CellUseDemo/StartupMetrics.swift overlay/Tests/StartupTests.swift -o "$RUNNER_TEMP/StartupTests"
           "$RUNNER_TEMP/StartupTests"
+          swiftc -swift-version 6 Examples/CellUseDemo/CarPlayPolicy.swift overlay/Tests/CarPlayPolicyTests.swift -o "$RUNNER_TEMP/CarPlayTests"
+          "$RUNNER_TEMP/CarPlayTests"
           bash overlay/build-proxy.sh
       - name: Prepare pinned DeviceHub and Rust bridge
         run: |
@@ -105,10 +107,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          cp .build/cell-use-demo-unsigned.ipa dist/Skydive-Proxy80-unsigned.ipa
+          cp .build/cell-use-demo-unsigned.ipa dist/Skydive-Proxy81-unsigned.ipa
           python3 - <<'PY'
           import zipfile, plistlib
-          with zipfile.ZipFile('dist/Skydive-Proxy80-unsigned.ipa') as z:
+          with zipfile.ZipFile('dist/Skydive-Proxy81-unsigned.ipa') as z:
               assert z.testzip() is None
               files = z.namelist()
               root = 'Payload/CellUseDemo.app/'
@@ -119,13 +121,13 @@ jobs:
               assert plistlib.loads(z.read(widget + 'Info.plist'))['NSExtension']['NSExtensionPointIdentifier'] == 'com.apple.widgetkit-extension'
               app = plistlib.loads(z.read(root + 'Info.plist'))
               assert root + 'zh-Hans.lproj/AppShortcuts.strings' in files
-              assert plistlib.loads(z.read(widget + 'Info.plist'))['CFBundleVersion'] == '80'
+              assert plistlib.loads(z.read(widget + 'Info.plist'))['CFBundleVersion'] == '81'
               assert app['MinimumOSVersion'].split('.')[0] == '27'
-              assert app['CFBundleVersion'] == '80'
+              assert app['CFBundleVersion'] == '81'
               print('Checked', app['CFBundleIdentifier'], app['CFBundleShortVersionString'], app['CFBundleVersion'])
           PY
           cd dist
-          shasum -a 256 Skydive-Proxy80-unsigned.ipa | tee SHA256SUMS.txt
+          shasum -a 256 Skydive-Proxy81-unsigned.ipa | tee SHA256SUMS.txt
           printf "%s\n%s\n" "$SOURCE_COMMIT" "$GITHUB_SHA" > SOURCE.txt
       - name: Run Swift and WireGuard interoperability tests
         run: |
@@ -136,9 +138,9 @@ jobs:
       - name: Upload only verified unsigned IPA and metadata
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Skydive-Proxy80
+          name: Skydive-Proxy81
           path: |
-            dist/Skydive-Proxy80-unsigned.ipa
+            dist/Skydive-Proxy81-unsigned.ipa
             dist/SHA256SUMS.txt
             dist/SOURCE.txt
           if-no-files-found: error

@@ -1,13 +1,13 @@
-"""Build 80: apply after localization. All edit anchors must be unique."""
+"""Build 81: apply after localization. All edit anchors must be unique."""
 from pathlib import Path
 import shutil
 
 def install(here, app, edit):
-    for name in ["ProxyPath", "StartupTrace", "StartupMetrics"]:
+    for name in ["ProxyPath", "StartupTrace", "StartupMetrics", "CarPlayPolicy", "CarPlayActions"]:
         shutil.copyfile(here/"App"/(name+".swift"),app/(name+".swift"))
     for name in ("Info", "Activity"):
         edit(Path("Config")/(name+".plist"),"<key>CFBundleVersion</key><string>79</string>",
-             "<key>CFBundleVersion</key><string>80</string>")
+             "<key>CFBundleVersion</key><string>81</string>")
     home = app/"GlideHome.swift"
     edit(home,'if reconnect != nil { return "正在准备…" }',
          '''if let stage = StartupTrace.shared.current, (reconnect != nil || live.active),

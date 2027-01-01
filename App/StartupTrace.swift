@@ -16,7 +16,7 @@ import Observation
     var current: StartupPhase? { origin == nil ? nil : latest?.steps.last?.phase }
     func begin(_ tap: Double) {
         origin = tap
-        latest = StartupMetrics(carMode:UserDefaults.standard.bool(forKey:ProxyPath.preference))
+        latest = StartupMetrics(carMode:CarPlayPolicy.cellularRequested())
         step(.tunnel)
     }
     func step(_ phase: StartupPhase) {

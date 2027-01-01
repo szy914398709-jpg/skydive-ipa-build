@@ -66,7 +66,10 @@ enum SkydiveProxy {
     struct Media: Decodable, Sendable {
         let port: Int
         let user, password: String
-        func stop() { _ = try? SkydiveProxy.call(Command(op:"close",token:user)) }
+        @MainActor func stop() {
+            _ = try? SkydiveProxy.call(Command(op:"close",token:user))
+            ProxyPath.shared.release(token:user)
+        }
     }
     private static func call(_ command: Command) throws -> Data {
         let bytes = try JSONEncoder().encode(command)
@@ -94,7 +97,9 @@ enum SkydiveProxy {
         let route = try await ProxyPath.shared.route()
         try Task.checkCancellation()
         let bytes = try call(Command(op:"turn",node:node,route:route))
-        return try JSONDecoder().decode(Media.self,from:bytes)
+        let media = try JSONDecoder().decode(Media.self,from:bytes)
+        ProxyPath.shared.pin(route,token:media.user)
+        return media
     }
     private static let direct = URLSession(configuration:.ephemeral)
     static func data(for request: URLRequest) async throws -> (Data,URLResponse) {
@@ -127,7 +132,9 @@ enum SkydiveProxy {
 
 struct ProxySettings: View {
     @State private var selection = Selection()
-    @AppStorage("skydive.cellularProxy.v1") private var carMode = false
+    @AppStorage(CarPlayPolicy.modeKey) private var policy: CarPlayPolicy = CarPlayPolicy.mode()
+    @AppStorage(CarPlayPolicy.eventKey) private var carConnected = false
+    private var carMode: Bool { policy.usesCellular(connected:carConnected) }
     @State private var text = ""
     @State private var format = "rocket"
     @State private var message = ""
@@ -139,7 +146,7 @@ struct ProxySettings: View {
         do {
             try next.save()
             selection = next
-            if !next.enabled { carMode = false }
+            if !next.enabled && policy == .cellular { policy = .follow }
             SkydiveProxy.reset()
             message = next.nodes.isEmpty ? "已删除本机代理配置。" : (next.enabled ? "已启用所选节点。" : "已保存，代理未开启。")
         } catch { message = error.localizedDescription }
@@ -156,7 +163,7 @@ struct ProxySettings: View {
                 let next = Selection(nodes:nodes)
                 try next.save()
                 selection = next
-                carMode = false
+                if policy == .cellular { policy = .follow }
                 SkydiveProxy.reset()
                 message = "已保存 \(nodes.count) 个节点，跳过 \(skipped) 项。请选节点、测试并开启。"
             } catch let error as GlideError { message = error.message + " 原配置已保留。" }
@@ -196,30 +203,40 @@ struct ProxySettings: View {
                     }))
                 } footer: { Text("实时语音需要节点支持 UDP。系统浏览器不走应用内代理。") }
                 Section {
-                    Toggle(isOn:$carMode) {
-                        Label("车载模式",systemImage:"car.fill")
+                    Picker("车载模式",selection:$policy) {
+                        Text("跟随 CarPlay").tag(CarPlayPolicy.follow)
+                        Text("系统选路").tag(CarPlayPolicy.system)
+                        Text("始终使用蜂窝").tag(CarPlayPolicy.cellular)
                     }.disabled(!selection.enabled)
-                    .onChange(of:carMode) { _,enabled in
-                        ProxyPath.shared.observeCellular(enabled)
-                        SkydiveProxy.reset()
-                        message = enabled ? "请停车后测试蜂窝连接。" : "已恢复系统选路。"
+                    .onChange(of:policy) { _,_ in
+                        ProxyPath.shared.observeCellular(carMode)
+                        message = ""
                     }
+                    if policy == .follow {
+                        LabeledContent("最近的 CarPlay 信号",value:carConnected ? "已连接" : "已断开或未设置")
+                        NavigationLink {
+                            CarPlayGuide()
+                        } label: {
+                            Label("设置自动切换",systemImage:"car.fill")
+                        }
+                    }
+                    LabeledContent("下次代理连接",value:carMode ? "蜂窝网络" : "系统选路")
                     Button("测试 ChatGPT 连接") {
                         working = true
                         message = "正在通过所选节点测试 HTTPS…"
                         Task {
                             defer { working = false }
                             do {
+                                let path = carMode ? "蜂窝代理" : "系统选路"
                                 let start = ProcessInfo.processInfo.systemUptime
                                 let status = try await SkydiveProxy.check(selection.nodes[selection.index])
                                 let ms = Int((ProcessInfo.processInfo.systemUptime-start)*1000)
-                                let path = carMode ? "蜂窝代理" : "系统选路"
                                 message = "\(path) · HTTP \(status) · \(ms) 毫秒。仅测 HTTPS，不验证登录或实时语音。"
                             } catch let error as GlideError { message = error.message }
                               catch { message = "测试未完成，请检查网络和节点。" }
                         }
                     }
-                } footer: { Text("请先开启应用内代理。车载模式让节点连接使用蜂窝数据，会消耗流量。不会更改 CarPlay、Wi-Fi 或 WireGuard。无蜂窝网络时请关闭此模式。请在停车后操作。") }
+                } footer: { Text("请先开启应用内代理。跟随模式需在快捷指令中设置两条自动化。使用蜂窝数据会消耗流量，不切换系统 VPN。请在停车后操作。") }
             }
             if working || !message.isEmpty {
                 Section { if working { ProgressView() }; Text(message).font(.callout) }
@@ -244,5 +261,25 @@ struct ProxySettings: View {
             Button("删除",role:.destructive) { persist(Selection()) }
             Button("取消",role:.cancel) {}
         }
+    }
+}
+
+private struct CarPlayGuide: View {
+    var body: some View {
+        List {
+            Section("首次设置 · 请停车后操作") {
+                Text("在快捷指令 → 自动化 → ＋ → CarPlay 车载中分别创建下面两条自动化。两条都选「立即运行」，新建空白自动化，搜索 Skydive。")
+            }
+            Section("1 · 连接时") {
+                Text("添加 Skydive 的「CarPlay 已连接」。下一次代理连接将使用蜂窝数据。")
+            }
+            Section("2 · 断开时") {
+                Text("添加 Skydive 的「CarPlay 已断开」。下一次代理连接恢复系统选路。")
+            }
+            Section("验证") {
+                Text("连接或断开车机后，返回应用内代理查看信号和下次代理连接。若错过断开事件，可手动运行断开动作或选择系统选路。")
+                Text("仅记录最后一次事件，不读取车名和无线网络名称。两条动作不会开启共享、控制手机或切换 VPN，已建立的会话不会迁移。")
+            }
+        }.navigationTitle("设置自动切换")
     }
 }
