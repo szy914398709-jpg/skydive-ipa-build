@@ -46,3 +46,5 @@ for p in Path("Config").glob("*.plist"):
 
 from localize import install
 install(here,app,edit)
+import startup
+startup.install(here,app,edit)

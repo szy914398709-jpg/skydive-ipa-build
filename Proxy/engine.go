@@ -20,7 +20,14 @@ import (
 	"github.com/xtls/xray-core/core"
 )
 
+// A path generation and optional NWInterface name, supplied by iOS only.
+// The subscription format has no way to select a host network interface.
+type networkRoute struct {
+	Interface  string
+	Generation uint64
+}
 type input struct {
+	Route                                networkRoute
 	Op, Text, Method, URL, Token, Format string
 	Node                                 node
 	Body                                 []byte
@@ -30,6 +37,7 @@ type input struct {
 type engine struct {
 	*core.Instance
 	node   node
+	route  networkRoute
 	client *http.Client
 }
 
@@ -70,15 +78,15 @@ func targetOK(host string) bool {
 	}
 	return false
 }
-func getEngine(n node) (*engine, error) {
-	if state.active != nil && state.active.node == n {
+func getEngine(n node, route networkRoute) (*engine, error) {
+	if state.active != nil && state.active.node == n && state.active.route == route {
 		return state.active, nil
 	}
 	if state.media != nil {
 		return nil, invalid
 	}
 	shutdown()
-	conf, err := config(n)
+	conf, err := routedConfig(n, route)
 	if err != nil {
 		return nil, invalid
 	}
@@ -86,11 +94,13 @@ func getEngine(n node) (*engine, error) {
 	if err != nil {
 		return nil, invalid
 	}
-	state.active = &engine{x, n, client(proxyTransport(x))}
+	state.active = &engine{x, n, route, client(proxyTransport(x))}
 	return state.active, nil
 }
 func proxyTransport(x *core.Instance) *http.Transport {
 	t := transport()
+	// Keep resumption tickets in this engine only, scoped to node and path.
+	t.TLSClientConfig.ClientSessionCache = tls.NewLRUClientSessionCache(4)
 	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		h, p, err := net.SplitHostPort(addr)
 		if err != nil || p != "443" || !targetOK(h) {
@@ -205,7 +215,7 @@ func execute(i input) (any, error) {
 		state.Unlock()
 		return nil, invalid
 	}
-	e, err := getEngine(i.Node)
+	e, err := getEngine(i.Node, i.Route)
 	if err != nil {
 		state.Unlock()
 		return nil, err

@@ -59,6 +59,7 @@ enum SkydiveProxy {
         var body: Data? = nil
         var timeout: Int? = nil
         var token: String? = nil
+        var route: ProxyRoute? = nil
     }
     private struct Reply: Decodable { let status: Int; let body: Data }
     private struct Batch: Decodable { let Nodes: [ProxyNode]?; let Skipped: Int?; let Issue: String? }
@@ -88,9 +89,11 @@ enum SkydiveProxy {
         guard let nodes = batch.Nodes, !nodes.isEmpty else { throw GlideError("没有可导入的节点。") }
         return (nodes,batch.Skipped ?? 0)
     }
-    static func startMedia() throws -> Media? {
+    @MainActor static func startMedia() async throws -> Media? {
         guard let node = try Selection.read().active else { return nil }
-        let bytes = try call(Command(op:"turn",node:node))
+        let route = try await ProxyPath.shared.route()
+        try Task.checkCancellation()
+        let bytes = try call(Command(op:"turn",node:node,route:route))
         return try JSONDecoder().decode(Media.self,from:bytes)
     }
     private static let direct = URLSession(configuration:.ephemeral)
@@ -108,8 +111,10 @@ enum SkydiveProxy {
     private static func send(_ request:URLRequest,_ node:ProxyNode) async throws -> (Data,URLResponse) {
         try Task.checkCancellation()
         guard let url = request.url else { throw GlideError("Missing URL.") }
+        let route = try await ProxyPath.shared.route()
+        try Task.checkCancellation()
         let command = Command(op:"http",node:node,url:url.absoluteString,method:request.httpMethod ?? "GET",
-                              headers:request.allHTTPHeaderFields,body:request.httpBody,timeout:Int(request.timeoutInterval))
+                              headers:request.allHTTPHeaderFields,body:request.httpBody,timeout:Int(request.timeoutInterval),route:route)
         let raw = try await Task.detached { try call(command) }.value
         try Task.checkCancellation()
         let reply = try JSONDecoder().decode(Reply.self,from:raw)
@@ -122,6 +127,7 @@ enum SkydiveProxy {
 
 struct ProxySettings: View {
     @State private var selection = Selection()
+    @AppStorage("skydive.cellularProxy.v1") private var carMode = false
     @State private var text = ""
     @State private var format = "rocket"
     @State private var message = ""
@@ -133,6 +139,7 @@ struct ProxySettings: View {
         do {
             try next.save()
             selection = next
+            if !next.enabled { carMode = false }
             SkydiveProxy.reset()
             message = next.nodes.isEmpty ? "已删除本机代理配置。" : (next.enabled ? "已启用所选节点。" : "已保存，代理未开启。")
         } catch { message = error.localizedDescription }
@@ -149,6 +156,7 @@ struct ProxySettings: View {
                 let next = Selection(nodes:nodes)
                 try next.save()
                 selection = next
+                carMode = false
                 SkydiveProxy.reset()
                 message = "已保存 \(nodes.count) 个节点，跳过 \(skipped) 项。请选节点、测试并开启。"
             } catch let error as GlideError { message = error.message + " 原配置已保留。" }
@@ -186,18 +194,32 @@ struct ProxySettings: View {
                         next.enabled = value
                         persist(next)
                     }))
+                } footer: { Text("实时语音需要节点支持 UDP。系统浏览器不走应用内代理。") }
+                Section {
+                    Toggle(isOn:$carMode) {
+                        Label("车载模式",systemImage:"car.fill")
+                    }.disabled(!selection.enabled)
+                    .onChange(of:carMode) { _,enabled in
+                        ProxyPath.shared.observeCellular(enabled)
+                        SkydiveProxy.reset()
+                        message = enabled ? "请停车后测试蜂窝连接。" : "已恢复系统选路。"
+                    }
                     Button("测试 ChatGPT 连接") {
                         working = true
                         message = "正在通过所选节点测试 HTTPS…"
                         Task {
                             defer { working = false }
                             do {
+                                let start = ProcessInfo.processInfo.systemUptime
                                 let status = try await SkydiveProxy.check(selection.nodes[selection.index])
-                                message = "已收到 HTTPS 响应 HTTP \(status)。未验证登录和实时语音。"
-                            } catch { message = "节点测试失败，请换一个节点重试。" }
+                                let ms = Int((ProcessInfo.processInfo.systemUptime-start)*1000)
+                                let path = carMode ? "蜂窝代理" : "系统选路"
+                                message = "\(path) · HTTP \(status) · \(ms) 毫秒。仅测 HTTPS，不验证登录或实时语音。"
+                            } catch let error as GlideError { message = error.message }
+                              catch { message = "测试未完成，请检查网络和节点。" }
                         }
                     }
-                } footer: { Text("应用内请求和实时会话使用所选节点。实时语音需要 UDP 支持，属于实验功能。系统浏览器不走此代理。") }
+                } footer: { Text("请先开启应用内代理。车载模式让节点连接使用蜂窝数据，会消耗流量。不会更改 CarPlay、Wi-Fi 或 WireGuard。无蜂窝网络时请关闭此模式。请在停车后操作。") }
             }
             if working || !message.isEmpty {
                 Section { if working { ProgressView() }; Text(message).font(.callout) }

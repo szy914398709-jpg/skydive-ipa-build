@@ -313,7 +313,8 @@ func parse(s string) (result, error) {
 
 type obj = map[string]any
 
-func config(n node) ([]byte, error) {
+func config(n node) ([]byte, error) { return routedConfig(n, networkRoute{}) }
+func routedConfig(n node, route networkRoute) ([]byte, error) {
 	if !n.validate() {
 		return nil, invalid
 	}
@@ -326,6 +327,17 @@ func config(n node) ([]byte, error) {
 		security["shortId"] = n.SID
 	}
 	stream := obj{"network": "tcp", "security": n.Security, n.Security + "Settings": security}
+	if name := route.Interface; name != "" {
+		if len(name) > 15 {
+			return nil, invalid
+		}
+		for _, r := range name {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_') {
+				return nil, invalid
+			}
+		}
+		stream["sockopt"] = obj{"interface": name}
+	}
 	flow := n.Flow
 	if flow == "xtls-rprx-vision" {
 		flow += "-udp443"

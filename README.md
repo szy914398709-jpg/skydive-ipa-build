@@ -1,5 +1,13 @@
 # Skydive iOS · optional in-app proxy
 
+## Build 80
+
+- Settings → 应用内代理 → 车载模式 is opt-in, requires an enabled node, and can use mobile data. A cellular-only NWPathMonitor supplies the interface for the Xray outbound socket. If cellular is unavailable, disable this mode or allow cellular data. The system resolver, subscription imports, browser sign-in and unrelated apps remain on system routes. No VPN profile is edited.
+- The next request after a path change replaces idle proxy state. An active media session is not migrated. Stop and restart if it loses connectivity. The local relay and direct WebRTC modes stay separate.
+- Startup uses an early WireGuard echo read, per-engine TLS session caching, and a bundled TURN transport when the in-app proxy is enabled. It can send the offer as soon as a relay candidate is ready. Direct mode retains full gathering. No automatic retry of session creation.
+- Settings → 启动诊断 shows the last attempt including preparation failures. This extra local record stores only stage timings, outcome and mode. Use 清除启动诊断 to remove it. Test with the vehicle parked. HTTPS checks alone cannot verify WebRTC or audio.
+
+
 This public overlay applies to [PR 19](https://github.com/JuanQuenga/skydive-ios/pull/19) at `828538cc26dc9d38d69504de7e7542cc32010d8f`. It keeps the external WireGuard path for local phone control. The added client is optional and off by default. This unofficial build is for testing on your own iPhone.
 
 ## Build and check

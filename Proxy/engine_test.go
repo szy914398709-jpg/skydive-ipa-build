@@ -47,7 +47,7 @@ func TestEngine(t *testing.T) {
 		if e != nil || !strings.Contains(string(b), "vision-udp443") {
 			t.Fatal("flow")
 		}
-		i, e := getEngine(v.Nodes[0])
+		i, e := getEngine(v.Nodes[0], networkRoute{})
 		if e != nil {
 			t.Fatal("engine", e)
 		}
